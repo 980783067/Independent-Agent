@@ -1,0 +1,14 @@
+{
+  "repo_id": "microsoft/OmniParser-v2.0",
+  "revision": "f55d0750e5b94db2125ef0b45b0fa4a85ddc59b4",
+  "files": {
+    "icon_detect_v3/model.pt": {
+      "size": 281182680,
+      "sha256": "11c6cbb77f22569fab22d86c76407a83ec81ab89dbfe28279854822d6e3fb00c"
+    },
+    "icon_detect_v3/LICENSE": {
+      "size": 1073,
+      "sha256": "646f8936b8ddcd14e13e578ff6857e368780b0d1a4f6066bee89211923a373e2"
+    }
+  }
+}

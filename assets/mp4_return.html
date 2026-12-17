@@ -1,0 +1,117 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<style>
+body{font:14px/1.55 system-ui;color-scheme:light dark;color:CanvasText;margin:16px;overflow-wrap:anywhere}
+button,a{display:inline-block;border:0;background:#126956;color:white;border-radius:12px;padding:10px 14px;font:inherit;cursor:pointer;text-decoration:none}
+[hidden]{display:none}button:disabled{opacity:.5}progress{width:100%;accent-color:#126956}code{font-size:12px}
+</style>
+<small>PC-02 · 原件接收 V2</small><br><b id="name">PC-02 · MP4 原件</b><br><code id="hash"></code>
+<progress id="progress" value="0"></progress><p id="status">正在读取文件信息…</p>
+<video hidden controls playsinline preload="metadata" id="video" style="width:100%;max-height:280px;background:#111;border-radius:10px"></video>
+<button disabled id="receive">接收并校验原件</button>
+<a id="save" hidden>下载原件</a> <button hidden id="share">系统分享</button>
+<p id="receipt" role="status"></p>
+<button hidden id="send">上传到 ChatGPT</button>
+<a hidden id="cloud" target="_blank" rel="noopener noreferrer">从 ChatGPT 下载</a>
+<script>
+const el=id=>document.getElementById(id), button=el('receive'), statusEl=el('status')
+let manifest, file, busy=false
+function init(){
+  const m=window.openai?.toolOutput
+  if(manifest || !m?.sha256)return
+  manifest=m
+  el('name').textContent=m.filename+' · '+m.size.toLocaleString()+' 字节'
+  el('hash').textContent='SHA-256 '+m.sha256
+  statusEl.textContent='校验后可播放、下载或选择上传。'
+  button.disabled=false
+}
+window.addEventListener('openai:set_globals',init)
+init()
+function unpack(result){
+  return result?.mp4 || result?._meta?.mp4 || result?.mcp_tool_result?._meta?.mp4 ||
+    result?.call_tool_result?._meta?.mp4 || result?.meta?.mp4
+}
+button.onclick=async()=>{
+  if(busy)return
+  busy=true
+  button.disabled=true
+  const {filename,size,sha256,revision,chunk_size}=manifest
+  try{
+    if(!file){
+      const bytes=new Uint8Array(size)
+      el('progress').max=size
+      for(let offset=0;offset<size;offset+=chunk_size){
+        statusEl.textContent='正在接收原件…'
+        let data=offset===0 && unpack(window.openai.toolResponseMetadata)
+        if(!data)data=unpack(await window.openai.callTool('read_mp4_chunk',{filename,sha256,revision,offset}))
+        if(!data)throw Error('客户端未返回文件分块')
+        const part=Uint8Array.from(atob(data),c=>c.charCodeAt(0))
+        if(part.length!==Math.min(chunk_size,size-offset))throw Error('分块长度错误')
+        bytes.set(part,offset)
+        el('progress').value=offset+part.length
+      }
+      const digest=await crypto.subtle.digest('SHA-256',bytes)
+      const hex=Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,'0')).join('')
+      if(hex!==sha256)throw Error('SHA-256 不匹配，已停止上传')
+      file=new File([bytes],filename,{type:'video/mp4'})
+      const link=el('save')
+      link.href=URL.createObjectURL(file)
+      link.download=filename
+      link.hidden=false
+    }
+
+    el('video').src=el('save').href
+    el('video').hidden=false
+    statusEl.textContent='原件已接收 · SHA-256 一致'
+    button.hidden=true
+    el('send').hidden=!window.openai.uploadFile
+    if(!window.openai.uploadFile)el('receipt').textContent='此客户端未提供上传功能。'
+    try{el('share').hidden=!navigator.canShare?.({files:[file]})}catch{}
+  }catch(e){
+    statusEl.textContent='接收失败。'+e.message
+    button.disabled=false
+  }finally{busy=false}
+}
+const receipt=el('receipt'), send=el('send')
+el('share').onclick=async()=>{
+  try{await navigator.share({files:[file]})}
+  catch(e){if(e.name!=='AbortError')statusEl.textContent='原件校验通过，系统分享不可用。'}
+}
+function shape(r){
+  if(r===null)return 'null'
+  if(typeof r!=='object')return typeof r
+  return '字段 '+(Object.keys(r).filter(k=>/^[a-zA-Z_]{1,28}$/.test(k)).slice(0,8).join(', ')||'为空')
+}
+async function download(fileId){
+  const r=await window.openai.getFileDownloadUrl({fileId})
+  const url=new URL(typeof r==='string'?r:r?.downloadUrl??r?.download_url)
+  if(url.protocol!=='https:')throw Error('下载地址不可用')
+  el('cloud').href=url.href
+  el('cloud').hidden=false
+}
+send.onclick=async()=>{
+  if(!file||send.disabled)return
+  send.disabled=true
+  receipt.textContent='正在上传到 ChatGPT…'
+  try{
+    const r=await window.openai.uploadFile(file)
+    if(r?.error||r?.success===false||r?.isError)throw Error('客户端报告失败 · '+shape(r))
+    const canonical=r?.fileId
+    const id=canonical??r?.file_id??r?.file?.fileId??r?.file?.id??r?.data?.fileId??
+      r?.data?.file_id??r?.id??(typeof r==='string'?r:null)
+    if(typeof id!=='string'||!/^[-a-zA-Z0-9_]{4,256}$/.test(id))
+      throw Error('未识别文件 ID · '+shape(r))
+    if(!canonical){
+      try{await download(id)}catch{throw Error('无法验证回执 · '+shape(r))}
+    }
+    receipt.textContent='ChatGPT 已返回文件 ID · '+id
+    send.hidden=true
+    if(canonical&&window.openai.getFileDownloadUrl){
+      try{await download(id)}catch{receipt.textContent+=' · 暂无云端下载地址'}
+    }
+  }catch(e){
+    receipt.textContent='上传未确认 · '+(e?.message||'客户端未返回有效回执')+'。原件仍可用。'
+    send.textContent='重新上传'
+    send.disabled=false
+  }
+}
+</script></html>
